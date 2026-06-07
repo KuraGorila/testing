@@ -1,4 +1,5 @@
 import os
+import json
 import logging
 from datetime import datetime
 import gspread
@@ -26,7 +27,15 @@ def get_sheet():
         "https://www.googleapis.com/auth/spreadsheets",
         "https://www.googleapis.com/auth/drive"
     ]
-    creds = Credentials.from_service_account_file("credentials.json", scopes=scopes)
+    # Coba baca dari environment variable dulu (Railway)
+    # kalau tidak ada, baca dari file lokal (testing)
+    creds_json = os.environ.get("GOOGLE_CREDENTIALS")
+    if creds_json:
+        info  = json.loads(creds_json)
+        creds = Credentials.from_service_account_info(info, scopes=scopes)
+    else:
+        creds = Credentials.from_service_account_file("credentials.json", scopes=scopes)
+
     client = gspread.authorize(creds)
     sh = client.open_by_key(SHEET_ID)
 
@@ -35,7 +44,6 @@ def get_sheet():
     except:
         sheet = sh.add_worksheet("Keuangan", rows=1000, cols=7)
         sheet.append_row(["Tanggal", "Hari", "Nama", "Username", "Tipe", "Nominal", "Keterangan"])
-        # Format header
         sheet.format("A1:G1", {
             "backgroundColor": {"red": 0.11, "green": 0.62, "blue": 0.46},
             "textFormat": {"foregroundColor": {"red": 1, "green": 1, "blue": 1}, "bold": True}
@@ -48,7 +56,7 @@ def get_sheet():
 def parse_nominal(s):
     s = s.lower().replace(",", "").replace(".", "")
     multiplier = 1
-    if s.endswith("jt") or s.endswith("juta"):
+    if s.endswith("juta") or s.endswith("jt"):
         multiplier = 1_000_000
         s = s.replace("juta", "").replace("jt", "")
     elif s.endswith("ribu") or s.endswith("rb"):
@@ -86,7 +94,7 @@ def parse_transaksi(teks):
     if not tipe or not sisa:
         return None
 
-    bagian = sisa.strip().split(" ", 1)
+    bagian  = sisa.strip().split(" ", 1)
     nominal = parse_nominal(bagian[0])
     if not nominal:
         return None
@@ -98,17 +106,15 @@ def parse_transaksi(teks):
 # SIMPAN KE SHEET
 # =============================================
 def simpan(nama, uname, tipe, nominal, ket):
-    sheet = get_sheet()
-    now   = datetime.now()
-    hari  = ["Minggu","Senin","Selasa","Rabu","Kamis","Jumat","Sabtu"][now.weekday() if now.weekday() != 6 else 6]
-    # Python weekday: 0=Senin, 6=Minggu
+    sheet    = get_sheet()
     hari_map = {0:"Senin",1:"Selasa",2:"Rabu",3:"Kamis",4:"Jumat",5:"Sabtu",6:"Minggu"}
-    hari  = hari_map[now.weekday()]
-    tgl   = now.strftime("%d/%m/%Y")
-    label = "Masuk" if tipe == "masuk" else "Keluar"
+    now      = datetime.now()
+    tgl      = now.strftime("%d/%m/%Y")
+    hari     = hari_map[now.weekday()]
+    label    = "Masuk" if tipe == "masuk" else "Keluar"
+
     sheet.append_row([tgl, hari, nama, uname, label, nominal, ket])
 
-    # Warnai baris
     baris = len(sheet.get_all_values())
     warna = {"red":0.92,"green":0.95,"blue":0.87} if tipe == "masuk" else {"red":0.99,"green":0.92,"blue":0.92}
     sheet.format(f"A{baris}:G{baris}", {"backgroundColor": warna})
@@ -117,8 +123,8 @@ def simpan(nama, uname, tipe, nominal, ket):
 # REKAP HARI INI
 # =============================================
 def rekap(nama):
-    sheet  = get_sheet()
-    data   = sheet.get_all_values()
+    sheet    = get_sheet()
+    data     = sheet.get_all_values()
     hari_ini = datetime.now().strftime("%d/%m/%Y")
     masuk = keluar = count = 0
 
@@ -163,9 +169,8 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     )
 
 async def cmd_rekap(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    nama = update.effective_user.first_name
-    if update.effective_user.last_name:
-        nama += " " + update.effective_user.last_name
+    user = update.effective_user
+    nama = user.first_name + (" " + user.last_name if user.last_name else "")
     await update.message.reply_text(rekap(nama))
 
 async def pesan(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
